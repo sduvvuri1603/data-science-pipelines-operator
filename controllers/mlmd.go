@@ -18,7 +18,9 @@ package controllers
 import (
 	"context"
 	"errors"
+
 	dspav1 "github.com/opendatahub-io/data-science-pipelines-operator/api/v1"
+	apierrs "k8s.io/apimachinery/pkg/api/errors"
 )
 
 const (
@@ -33,8 +35,17 @@ func (r *DSPAReconciler) ReconcileMLMD(ctx context.Context, dsp *dspav1.DataScie
 
 	log := r.Log.WithValues("namespace", dsp.Namespace).WithValues("dspa_name", dsp.Name)
 
-	if (params.MLMD == nil || !params.MLMD.Deploy) && (dsp.Spec.MLMD == nil || !dsp.Spec.MLMD.Deploy) {
-		r.Log.Info("Skipping Application of ML-Metadata (MLMD) Resources")
+	if params.MLMD == nil || !params.MLMD.Deploy {
+		log.Info("MLMD disabled; removing ML-Metadata resources if present")
+		if err := r.DeleteResourceDir(params, mlmdTemplatesDir); err != nil {
+			return err
+		}
+		if err := r.DeleteResourceDir(params, mlmdTemplatesDir+"/"+mlmdGrpcService); err != nil {
+			return err
+		}
+		if err := r.DeleteResource(params, mlmdEnvoyRoute); err != nil && !apierrs.IsNotFound(err) {
+			return err
+		}
 		return nil
 	}
 

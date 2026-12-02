@@ -18,15 +18,19 @@ limitations under the License.
 package controllers
 
 import (
+	"encoding/json"
 	"testing"
 
 	v1 "github.com/openshift/api/route/v1"
 
 	dspav1 "github.com/opendatahub-io/data-science-pipelines-operator/api/v1"
+	"github.com/opendatahub-io/data-science-pipelines-operator/controllers/config"
 	"github.com/opendatahub-io/data-science-pipelines-operator/controllers/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func TestDeployMLMD(t *testing.T) {
@@ -165,7 +169,110 @@ func TestDontDeployMLMD(t *testing.T) {
 	// Create Context, Fake Controller and Params
 	ctx, params, reconciler := CreateNewTestObjects()
 	err := params.ExtractParams(ctx, dspa, reconciler.Client, reconciler.Log)
-	assert.EqualError(t, err, MlmdIsRequired)
+	require.NoError(t, err)
+	require.NotNil(t, params.MLMD)
+	assert.False(t, params.MLMD.Deploy)
+
+	require.NoError(t, reconciler.ReconcileMLMD(ctx, dspa, params))
+
+	deployment := &appsv1.Deployment{}
+	created, err := reconciler.IsResourceCreated(ctx, deployment, "ds-pipeline-metadata-envoy-"+testDSPAName, testNamespace)
+	require.NoError(t, err)
+	assert.False(t, created)
+	created, err = reconciler.IsResourceCreated(ctx, deployment, "ds-pipeline-metadata-grpc-"+testDSPAName, testNamespace)
+	require.NoError(t, err)
+	assert.False(t, created)
+
+	components := reconciler.GetComponents(ctx, dspa)
+	assert.Empty(t, components.MLMDProxy.Url)
+	assert.Empty(t, components.MLMDProxy.ExternalUrl)
+	raw, err := json.Marshal(components)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"mlmdProxy"`)
+}
+
+func TestDisableMLMDDeletesResources(t *testing.T) {
+	testNamespace := "testnamespace"
+	testDSPAName := "testdspa"
+	dspa := &dspav1.DataSciencePipelinesApplication{
+		Spec: dspav1.DSPASpec{
+			DSPVersion:  "v2",
+			PodToPodTLS: testutil.BoolPtr(false),
+			APIServer:   &dspav1.APIServer{},
+			MLMD:        &dspav1.MLMD{Deploy: true},
+			Database: &dspav1.Database{
+				DisableHealthCheck: false,
+				MariaDB:            &dspav1.MariaDB{Deploy: true},
+			},
+			ObjectStorage: &dspav1.ObjectStorage{
+				DisableHealthCheck: false,
+				Minio:              &dspav1.Minio{Deploy: false, Image: "someimage"},
+			},
+		},
+	}
+	dspa.Namespace = testNamespace
+	dspa.Name = testDSPAName
+
+	ctx, params, reconciler := CreateNewTestObjects()
+	require.NoError(t, params.ExtractParams(ctx, dspa, reconciler.Client, reconciler.Log))
+	require.NoError(t, reconciler.ReconcileMLMD(ctx, dspa, params))
+
+	deployment := &appsv1.Deployment{}
+	created, err := reconciler.IsResourceCreated(ctx, deployment, "ds-pipeline-metadata-envoy-"+testDSPAName, testNamespace)
+	require.NoError(t, err)
+	require.True(t, created)
+
+	dspa.Spec.MLMD.Deploy = false
+	require.NoError(t, params.ExtractParams(ctx, dspa, reconciler.Client, reconciler.Log))
+	require.NoError(t, reconciler.ReconcileMLMD(ctx, dspa, params))
+
+	created, err = reconciler.IsResourceCreated(ctx, deployment, "ds-pipeline-metadata-envoy-"+testDSPAName, testNamespace)
+	require.NoError(t, err)
+	assert.False(t, created)
+	created, err = reconciler.IsResourceCreated(ctx, deployment, "ds-pipeline-metadata-grpc-"+testDSPAName, testNamespace)
+	require.NoError(t, err)
+	assert.False(t, created)
+}
+
+func TestAPIServerOmitsMetadataEnvWhenMLMDDisabled(t *testing.T) {
+	dspa := &dspav1.DataSciencePipelinesApplication{
+		Spec: dspav1.DSPASpec{
+			DSPVersion:  "v2",
+			PodToPodTLS: testutil.BoolPtr(true),
+			APIServer:   &dspav1.APIServer{},
+			MLMD:        &dspav1.MLMD{Deploy: false},
+			Database: &dspav1.Database{
+				DisableHealthCheck: false,
+				MariaDB:            &dspav1.MariaDB{Deploy: true},
+			},
+			ObjectStorage: &dspav1.ObjectStorage{
+				DisableHealthCheck: false,
+				Minio:              &dspav1.Minio{Deploy: false, Image: "someimage"},
+			},
+		},
+	}
+	dspa.Namespace = "testnamespace"
+	dspa.Name = "testdspa"
+
+	t.Setenv("SSL_CERT_FILE", "testdata/tls/empty-ca-bundle.crt")
+	ctx, params, reconciler := CreateNewTestObjects()
+	require.NoError(t, reconciler.Create(ctx, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "openshift-service-ca.crt", Namespace: dspa.Namespace},
+		Data:       map[string]string{"service-ca.crt": "service-ca-contents"},
+	}))
+	require.NoError(t, params.ExtractParams(ctx, dspa, reconciler.Client, reconciler.Log))
+
+	src, err := config.PathTemplateSource(reconciler.TemplatesPath+"apiserver/default/deployment.yaml.tmpl", params)
+	require.NoError(t, err)
+	objs, err := src.Parse()
+	require.NoError(t, err)
+	require.NotEmpty(t, objs)
+	raw, err := json.Marshal(objs[0].Object)
+	require.NoError(t, err)
+	rendered := string(raw)
+	assert.NotContains(t, rendered, "METADATA_TLS_ENABLED")
+	assert.NotContains(t, rendered, "METADATA_SERVICE_NAME")
+	assert.NotContains(t, rendered, "METADATA_GRPC_SERVICE_SERVICE_HOST")
 }
 
 func TestDefaultDeployBehaviorMLMD(t *testing.T) {

@@ -628,7 +628,9 @@ type DSPAStatus struct {
 
 type ComponentStatus struct {
 	// +kubebuilder:validation:Optional
-	MLMDProxy ComponentDetailStatus `json:"mlmdProxy,omitempty"`
+	// omitempty is omitted so a disabled MLMD deployment still serializes
+	// mlmdProxy as an empty object instead of dropping the field.
+	MLMDProxy ComponentDetailStatus `json:"mlmdProxy"`
 	APIServer ComponentDetailStatus `json:"apiServer,omitempty"`
 }
 

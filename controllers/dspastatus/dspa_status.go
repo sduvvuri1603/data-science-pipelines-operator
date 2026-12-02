@@ -32,6 +32,7 @@ type DSPAStatus interface {
 	SetWorkflowControllerNotApplicable()
 
 	SetMLMDProxyStatus(mlmdProxyReady metav1.Condition)
+	SetMLMDProxyNotApplicable()
 
 	SetManagedPipelineValid()
 	SetManagedPipelineInvalid(err error, reason string)
@@ -171,6 +172,11 @@ func (s *dspaStatus) SetWorkflowControllerNotApplicable() {
 
 func (s *dspaStatus) SetMLMDProxyStatus(mlmdProxyReady metav1.Condition) {
 	s.mlmdProxyReady = &mlmdProxyReady
+}
+
+func (s *dspaStatus) SetMLMDProxyNotApplicable() {
+	condition := BuildFalseCondition(config.MLMDProxyReady, "NotApplicable", "MLMD deployment disabled")
+	s.mlmdProxyReady = &condition
 }
 
 func (s *dspaStatus) SetManagedPipelineValid() {

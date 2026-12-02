@@ -46,8 +46,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-const MlmdIsRequired = "MLMD explicitly disabled in DSPA, but is a required component for DSP"
-
 // ErrManagedPipelinesImageUnset is returned by ExtractParams when managed pipelines is enabled
 // but neither spec.apiServer.managedPipelines.image nor operator Images.PipelinesComponents resolves to a real image.
 var ErrManagedPipelinesImageUnset = errors.New("managedPipelines init image not configured")
@@ -630,8 +628,6 @@ func (p *DSPAParams) SetupMLMD(dsp *dspa.DataSciencePipelinesApplication, log lo
 				DeployRoute: true,
 			},
 		}
-	} else if !p.MLMD.Deploy {
-		return errors.New(MlmdIsRequired)
 	}
 
 	if p.MLMD != nil {

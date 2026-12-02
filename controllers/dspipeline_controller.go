@@ -595,6 +595,8 @@ func (r *DSPAReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		if err != nil {
 			r.setStatusAsNotReady(config.MLMDProxyReady, err, dspaStatus.SetMLMDProxyStatus)
 			return ctrl.Result{}, err
+		} else if params.MLMD == nil || !params.MLMD.Deploy {
+			dspaStatus.SetMLMDProxyNotApplicable()
 		} else {
 			r.setStatus(ctx, params.MlmdProxyDefaultResourceName, config.MLMDProxyReady, dspa,
 				dspaStatus.SetMLMDProxyStatus, log)
@@ -942,6 +944,8 @@ func (r *DSPAReconciler) GetComponents(ctx context.Context, dspa *dspav1.DataSci
 	}
 
 	status := dspav1.ComponentStatus{}
+	// Always publish mlmdProxy. An empty object is the contract when MLMD is
+	// not deployed; omitting the field crashes dashboard clients that read .url.
 	if mlmdProxyComponent.Url != "" && mlmdProxyComponent.ExternalUrl != "" {
 		status.MLMDProxy = *mlmdProxyComponent
 	}
